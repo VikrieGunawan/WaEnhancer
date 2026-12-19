@@ -3,6 +3,7 @@ package com.wmods.wppenhacer.views
 import android.content.Context
 import android.util.AttributeSet
 import android.view.MotionEvent
+import android.view.View
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 
@@ -14,6 +15,7 @@ class IGStatusView @JvmOverloads constructor(
 
     private val statusContainer: LinearLayout
     private var isLocked = false
+    private var lockedScrollX = 0
 
     init {
         isHorizontalScrollBarEnabled = false
@@ -25,19 +27,19 @@ class IGStatusView @JvmOverloads constructor(
                 LayoutParams.WRAP_CONTENT,
                 LayoutParams.WRAP_CONTENT
             )
-            // Add left margin to shift "My Status" to the right
-            setPadding(48, 0, 16, 0) // 48px left padding (adjust as needed: 32-64px)
+            setPadding(48, 0, 16, 0)
         }
         
         addView(statusContainer)
     }
 
-    fun addStatusView(view: android.view.View) {
+    fun addStatusView(view: View) {
         statusContainer.addView(view)
     }
 
     fun lockPosition() {
         isLocked = true
+        lockedScrollX = scrollX
         scrollTo(0, 0)
     }
 
@@ -47,7 +49,7 @@ class IGStatusView @JvmOverloads constructor(
 
     override fun onInterceptTouchEvent(ev: MotionEvent?): Boolean {
         return if (isLocked) {
-            false // Block scrolling when locked
+            false
         } else {
             super.onInterceptTouchEvent(ev)
         }
@@ -55,7 +57,7 @@ class IGStatusView @JvmOverloads constructor(
 
     override fun onTouchEvent(ev: MotionEvent?): Boolean {
         return if (isLocked) {
-            false // Block touch when locked
+            false
         } else {
             super.onTouchEvent(ev)
         }
@@ -63,9 +65,17 @@ class IGStatusView @JvmOverloads constructor(
 
     override fun scrollTo(x: Int, y: Int) {
         if (isLocked) {
-            super.scrollTo(0, y) // Force scroll to start when locked
+            super.scrollTo(0, y)
         } else {
             super.scrollTo(x, y)
+        }
+    }
+
+    override fun computeScroll() {
+        if (isLocked) {
+            scrollTo(0, scrollY)
+        } else {
+            super.computeScroll()
         }
     }
 }
