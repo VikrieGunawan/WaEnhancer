@@ -1,55 +1,65 @@
 name: Build WhatsApp
 
 on:
+  push:
+    branches: [ master, main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ master, main ]
   workflow_dispatch:
 
 jobs:
   build:
-    permissions: write-all
     runs-on: ubuntu-latest
+    
     steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: recursive
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        submodules: recursive
 
-      - name: set up JDK 17
-        uses: actions/setup-java@v5.6.0
-        with:
-          java-version: '21'
-          distribution: 'temurin'
-          cache: gradle
-          cache-dependency-path: |
-            **/*.gradle*
-            **/gradle-wrapper.properties
-            gradle/libs.versions.toml
-            **/gradle.properties
+    - name: Set up JDK 17
+      uses: actions/setup-java@v4
+      with:
+        java-version: '17'
+        distribution: 'temurin'
+        cache: gradle
 
-      - name: Write key
-        env:
-          KEY_STORE: ${{ secrets.KEY_STORE }}
-        run: |
-          if [ ! -z "$KEY_STORE" ]; then
-          echo androidStorePassword='${{ secrets.KEY_STORE_PASSWORD }}' >> gradle.properties
-          echo androidKeyAlias='${{ secrets.ALIAS }}' >> gradle.properties
-          echo androidKeyPassword='${{ secrets.KEY_PASSWORD }}' >> gradle.properties
-          echo androidStoreFile='key.jks' >> gradle.properties
-          echo "$KEY_STORE" | base64 --decode > key.jks
-          fi
+    - name: Grant execute permission for gradlew
+      run: chmod +x gradlew
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
+    - name: Decode Signing Key
+      if: github.event_name != 'pull_request'
+      run: |
+        echo "${{ secrets.SIGNING_KEY }}" | base64 -d > app/release-key.jks
 
-      - name: Build WhatsApp Release
-        run: ./gradlew assembleWhatsappRelease
+    - name: Build with Gradle
+      env:
+        KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+      run: ./gradlew assembleRelease
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v7
-        with:
-          name: WaEnhancer
-          path: app/build/outputs/apk/whatsapp/release/WaEnhancer*.apk
+    - name: Sign APK
+      if: github.event_name != 'pull_request'
+      uses: r0adkll/sign-android-release@v1
+      with:
+        releaseDirectory: app/build/outputs/apk/whatsapp/release
+        signingKeyBase64: ${{ secrets.SIGNING_KEY }}
+        alias: ${{ secrets.KEY_ALIAS }}
+        keyStorePassword: ${{ secrets.KEY_STORE_PASSWORD }}
+        keyPassword: ${{ secrets.KEY_PASSWORD }}
 
-      - name: Upload Proguard mapping
-        uses: actions/upload-artifact@v7
-        with:
-          name: WaEnhancer-mapping
-          path: app/build/outputs/mapping/whatsappRelease/mapping.txt
+    - name: Upload APK
+      uses: actions/upload-artifact@v4
+      with:
+        name: WaEnhancer-WhatsApp
+        path: app/build/outputs/apk/whatsapp/release/*.apk
+
+    - name: Create Release
+      if: startsWith(github.ref, 'refs/tags/')
+      uses: softprops/action-gh-release@v1
+      with:
+        files: app/build/outputs/apk/whatsapp/release/*.apk
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
