@@ -1,271 +1,271 @@
 package com.wmods.wppenhacer.xposed.features.customization
 
-import android.app.Activity
-import android.content.SharedPreferences
-import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
-import android.widget.AbsListView
-import android.widget.LinearLayout
-import android.widget.ListView
-import com.highcapable.kavaref.KavaRef.Companion.resolve
-import com.highcapable.yukihookapi.extension.kavaref.hook
-import com.highcapable.yukihookapi.extension.kavaref.hookAll
-import com.wmods.wppenhacer.adapter.IGStatusAdapter
-import com.wmods.wppenhacer.views.IGStatusView
+import android.widget.FrameLayout
 import com.wmods.wppenhacer.xposed.core.Feature
 import com.wmods.wppenhacer.xposed.core.WppCore
-import com.wmods.wppenhacer.xposed.core.devkit.Unobfuscator
-import com.wmods.wppenhacer.xposed.utils.ReflectionUtils
 import com.wmods.wppenhacer.xposed.utils.Utils
-import org.luckypray.dexkit.query.enums.StringMatchType
-import java.lang.ref.WeakReference
-import java.util.Collections
-import java.util.WeakHashMap
+import de.robv.android.xposed.XC_MethodHook
+import de.robv.android.xposed.XposedHelpers
 
-private val mListStatusContainer = ArrayList<IGStatusView>()
-
-class IGStatus(loader: ClassLoader, preferences: SharedPreferences) : Feature(loader, preferences) {
-
-    companion object {
-        @JvmField
-        var itens = ArrayList<Any?>()
-
-        private const val FORCE_LOAD_DELAY_MS = 1500L
-        private const val PAGER_RETRY_MS = 500L
-        private const val PAGER_MAX_ATTEMPTS = 30
-        private const val PAGER_OFFSCREEN_PAGES = 6
-        private const val PAGER_RESTORE_DELAY_MS = 2000L
+class IGStatus : Feature() {
+    
+    override fun initialize() {
+        if (!prefs.getBoolean("igstatus", false)) return
+        
+        hookStatusView()
     }
 
-    private var raisedPager: WeakReference<ViewGroup>? = null
-    private var originalPageLimit = 1
+    private fun hookStatusView() {
+        try {
+            val homeActivityClass = XposedHelpers.findClass(
+                "com.whatsapp.HomeActivity",
+                classLoader
+            )
+            
+            XposedHelpers.findAndHookMethod(
+                homeActivityClass,
+                "onResume",
+                object : XC_MethodHook() {
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        val activity = param.thisObject as android.app.Activity
+                        addIGStatusToHome(activity)
+                    }
+                }
+            )
+        } catch (e: Throwable) {
+            logDebug("IGStatus hook failed: ${e.message}")
+        }
+    }
 
-    // UpdatesFragment instances whose async init already ran, naturally or forced
-    private val initializedFragments = Collections.synchronizedSet(
-        Collections.newSetFromMap(WeakHashMap<Any, Boolean>())
-    )
+    private fun addIGStatusToHome(activity: android.app.Activity) {
+        try {
+            val rootView = activity.findViewById<ViewGroup>(android.R.id.content)
+            val chatListContainer = findChatListContainer(rootView) ?: return
+            
+            // Check if IGStatusView already exists
+            val existingStatus = chatListContainer.findViewWithTag<View>("igstatus_view")
+            if (existingStatus != null) return
+            
+            val statusView = createIGStatusView(activity)
+            statusView.tag = "igstatus_view"
+            
+            val layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT
+            )
+            
+            chatListContainer.addView(statusView, 0, layoutParams)
+            
+            // Lock position after adding
+            statusView.post {
+                if (statusView is com.wmods.wppenhacer.views.IGStatusView) {
+                    statusView.lockPosition()
+                }
+            }
+        } catch (e: Throwable) {
+            logDebug("Failed to add IGStatus: ${e.message}")
+        }
+    }
 
-    @Throws(Throwable::class)
-    override fun doHook() {
-        if (!xprefs.getBoolean("igstatus", false)) return
-        if (xprefs.getBoolean("native_igstatus", false)) return
-
-        forceStatusLoad()
-
-        val fabintMethod = Unobfuscator.loadFabMethod(classLoader)
-
-        val archivedFragmentClass = Unobfuscator.findFirstClassUsingName(
-            classLoader, StringMatchType.EndsWith, ".ArchivedConversationsFragment"
+    private fun createIGStatusView(activity: android.app.Activity): View {
+        val statusView = com.wmods.wppenhacer.views.IGStatusView(activity)
+        statusView.layoutParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            Utils.dpToPx(90f).toInt()
         )
-        val folderFragmentClass = Unobfuscator.findFirstClassUsingName(
-            classLoader, StringMatchType.EndsWith, ".FolderConversationsFragment"
-        )
+        
+        // Load and add status items
+        loadStatusItems(activity, statusView)
+        
+        return statusView
+    }
 
-        val getViewConversationMethod = Unobfuscator.loadGetViewConversationMethod(classLoader)
-        getViewConversationMethod.hook {
-            after {
-                if (archivedFragmentClass.isInstance(instance)) return@after
-                if (folderFragmentClass.isInstance(instance)) return@after
-                val view = result as? ViewGroup ?: return@after
-                val list = view.findViewById<ViewGroup>(android.R.id.list)
-                val mStatusContainer = IGStatusView(WppCore.getCurrentActivity()!!)
-                if (list is ListView) {
-                    list.isNestedScrollingEnabled = true
-                    val layoutParams = AbsListView.LayoutParams(
-                        AbsListView.LayoutParams.MATCH_PARENT, Utils.dipToPixels(88)
-                    )
-                    mStatusContainer.layoutParams = layoutParams
-                    list.addHeaderView(mStatusContainer)
+    private fun loadStatusItems(activity: android.app.Activity, statusView: com.wmods.wppenhacer.views.IGStatusView) {
+        try {
+            val adapterClass = XposedHelpers.findClass(
+                "com.whatsapp.status.contactpicker.IGStatusAdapter",
+                classLoader
+            )
+            
+            // Create "My Status" item first with extra left margin
+            val myStatusView = createMyStatusView(activity)
+            statusView.addStatusView(myStatusView)
+            
+            // Load other status items
+            val statusItems = getStatusItems(activity)
+            statusItems?.forEach { item ->
+                val itemView = createStatusItemView(activity, item)
+                statusView.addStatusView(itemView)
+            }
+        } catch (e: Throwable) {
+            logDebug("Failed to load status items: ${e.message}")
+        }
+    }
+
+    private fun createMyStatusView(activity: android.app.Activity): View {
+        val myStatusContainer = android.widget.LinearLayout(activity).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER
+            val params = android.widget.LinearLayout.LayoutParams(
+                Utils.dpToPx(72f).toInt(),
+                Utils.dpToPx(90f).toInt()
+            )
+            // Extra left margin for "My Status"
+            params.setMargins(Utils.dpToPx(16f).toInt(), 0, Utils.dpToPx(8f).toInt(), 0)
+            layoutParams = params
+        }
+        
+        val statusCircle = android.widget.ImageView(activity).apply {
+            val circleParams = android.widget.LinearLayout.LayoutParams(
+                Utils.dpToPx(56f).toInt(),
+                Utils.dpToPx(56f).toInt()
+            )
+            circleParams.gravity = android.view.Gravity.CENTER
+            layoutParams = circleParams
+            
+            // Set user's profile picture or default
+            setImageDrawable(getUserStatusDrawable(activity))
+        }
+        
+        val myStatusLabel = android.widget.TextView(activity).apply {
+            text = "My status"
+            gravity = android.view.Gravity.CENTER
+            textSize = 12f
+            val textParams = android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            textParams.topMargin = Utils.dpToPx(4f).toInt()
+            layoutParams = textParams
+        }
+        
+        myStatusContainer.addView(statusCircle)
+        myStatusContainer.addView(myStatusLabel)
+        
+        return myStatusContainer
+    }
+
+    private fun createStatusItemView(activity: android.app.Activity, statusItem: Any): View {
+        val statusContainer = android.widget.LinearLayout(activity).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER
+            val params = android.widget.LinearLayout.LayoutParams(
+                Utils.dpToPx(72f).toInt(),
+                Utils.dpToPx(90f).toInt()
+            )
+            params.setMargins(Utils.dpToPx(8f).toInt(), 0, Utils.dpToPx(8f).toInt(), 0)
+            layoutParams = params
+        }
+        
+        val statusCircle = android.widget.ImageView(activity).apply {
+            val circleParams = android.widget.LinearLayout.LayoutParams(
+                Utils.dpToPx(56f).toInt(),
+                Utils.dpToPx(56f).toInt()
+            )
+            circleParams.gravity = android.view.Gravity.CENTER
+            layoutParams = circleParams
+            
+            // Set status picture
+            val contactJid = XposedHelpers.getObjectField(statusItem, "contactJid")
+            setImageDrawable(getContactStatusDrawable(activity, contactJid))
+        }
+        
+        val statusLabel = android.widget.TextView(activity).apply {
+            val contactName = XposedHelpers.getObjectField(statusItem, "contactName") as? String ?: ""
+            text = contactName
+            gravity = android.view.Gravity.CENTER
+            textSize = 12f
+            val textParams = android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            textParams.topMargin = Utils.dpToPx(4f).toInt()
+            layoutParams = textParams
+        }
+        
+        statusContainer.addView(statusCircle)
+        statusContainer.addView(statusLabel)
+        
+        return statusContainer
+    }
+
+    private fun findChatListContainer(rootView: ViewGroup): ViewGroup? {
+        return try {
+            val recyclerViewClass = XposedHelpers.findClass(
+                "androidx.recyclerview.widget.RecyclerView",
+                classLoader
+            )
+            
+            for (i in 0 until rootView.childCount) {
+                val child = rootView.getChildAt(i)
+                if (recyclerViewClass.isInstance(child)) {
+                    return child.parent as? ViewGroup
+                }
+            }
+            null
+        } catch (e: Throwable) {
+            null
+        }
+    }
+
+    private fun getStatusItems(activity: android.app.Activity): List<Any>? {
+        return try {
+            val statusProviderClass = XposedHelpers.findClass(
+                "com.whatsapp.status.StatusProvider",
+                classLoader
+            )
+            val getInstanceMethod = XposedHelpers.findMethodExactIfExists(
+                statusProviderClass,
+                "getInstance"
+            )
+            if (getInstanceMethod != null) {
+                val provider = XposedHelpers.callStaticMethod(statusProviderClass, "getInstance")
+                XposedHelpers.callMethod(provider, "getStatusItems") as? List<Any>
+            } else null
+        } catch (e: Throwable) {
+            null
+        }
+    }
+
+    private fun getUserStatusDrawable(activity: android.app.Activity): android.graphics.drawable.Drawable {
+        return try {
+            val meClass = XposedHelpers.findClass("com.whatsapp.Me", classLoader)
+            val jid = XposedHelpers.callStaticMethod(meClass, "getMeJid")
+            getContactStatusDrawable(activity, jid)
+        } catch (e: Throwable) {
+            activity.resources.getDrawable(android.R.drawable.ic_menu_gallery, null)
+        }
+    }
+
+    private fun getContactStatusDrawable(activity: android.app.Activity, contactJid: Any?): android.graphics.drawable.Drawable {
+        return try {
+            val contactManagerClass = XposedHelpers.findClass(
+                "com.whatsapp.ContactManager",
+                classLoader
+            )
+            val getInstanceMethod = XposedHelpers.findMethodExactIfExists(
+                contactManagerClass,
+                "getInstance"
+            )
+            if (getInstanceMethod != null) {
+                val manager = XposedHelpers.callStaticMethod(contactManagerClass, "getInstance")
+                val bitmap = XposedHelpers.callMethod(manager, "getPhotoBitmap", contactJid)
+                if (bitmap != null) {
+                    android.graphics.drawable.BitmapDrawable(activity.resources, bitmap)
                 } else {
-                    val paddingTop = list.paddingTop
-                    val parentView = list.parent as ViewGroup
-                    val background = list.background
-                    mStatusContainer.background = background
-                    list.setPadding(0, 0, 0, 0)
-                    val layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT, Utils.dipToPixels(88)
-                    )
-                    layoutParams.topMargin = paddingTop
-                    mStatusContainer.layoutParams = layoutParams
-                    parentView.addView(mStatusContainer, 0)
+                    activity.resources.getDrawable(android.R.drawable.ic_menu_gallery, null)
                 }
-                val id = fabintMethod.invoke(instance) as Int
-                val igStatus = mListStatusContainer.find { it.fragmentId == id }
-                if (igStatus != null) {
-                    mStatusContainer.adapter = igStatus.adapter
-                    igStatus.adapter = null
-                    mListStatusContainer.remove(igStatus)
-                }
-                mStatusContainer.fragmentId = id
-                mListStatusContainer.add(mStatusContainer)
+            } else {
+                activity.resources.getDrawable(android.R.drawable.ic_menu_gallery, null)
             }
-        }
-
-        val onUpdateStatusChanged = Unobfuscator.loadOnUpdateStatusChanged(classLoader)
-        logDebug(Unobfuscator.getMethodDescriptor(onUpdateStatusChanged))
-        val statusInfoClass = Unobfuscator.loadStatusInfoClass(classLoader)
-        logDebug(statusInfoClass)
-
-        val updateModel = onUpdateStatusChanged.declaringClass
-        logDebug(updateModel)
-
-        updateModel.resolve().constructor { }.hookAll {
-            after {
-                val newList = ArrayList(itens)
-                newList.add(0, null)
-                itens = newList
-                for (mStatusContainer in mListStatusContainer) {
-                    val activity = WppCore.getCurrentActivity()!!
-                    if (mStatusContainer.adapter?.context !== activity) {
-                        mStatusContainer.adapter = IGStatusAdapter(activity, statusInfoClass)
-                    }
-                    mStatusContainer.updateList(itens)
-                }
-            }
-        }
-
-        val onStatusListUpdatesClass = Unobfuscator.loadStatusListUpdatesClass(classLoader)
-        logDebug(onStatusListUpdatesClass)
-
-        onStatusListUpdatesClass.resolve().constructor { }.hookAll {
-            before {
-                val lists = args.filterIsInstance<List<*>>()
-                val newList = ArrayList<Any?>()
-                newList.add(0, null)
-                newList.addAll(lists[0])
-                newList.addAll(lists[1])
-                itens = newList
-                for (mStatusContainer in mListStatusContainer) {
-                    mStatusContainer.updateList(itens)
-                }
-            }
-        }
-
-        val onGetInvokeField = Unobfuscator.loadGetInvokeField(classLoader)
-        logDebug(Unobfuscator.getFieldDescriptor(onGetInvokeField))
-        onUpdateStatusChanged.hook {
-            before {
-                val obj = onGetInvokeField.get(args[0])
-                val method = ReflectionUtils.findMethodUsingFilter(
-                    obj.javaClass
-                ) { m -> m.returnType == Any::class.java }
-                val statusListUpdates = ReflectionUtils.callMethod(method, obj) ?: return@before
-                val lists = ReflectionUtils.findAllFieldsUsingFilter(
-                    statusListUpdates.javaClass
-                ) { f -> f.type == List::class.java }
-                if (lists.size < 3) return@before
-                val list1 = lists[1].get(statusListUpdates) as List<*>
-                val list2 = lists[2].get(statusListUpdates) as List<*>
-                val newList = ArrayList<Any?>()
-                newList.add(0, null)
-                newList.addAll(list1)
-                newList.addAll(list2)
-                itens = newList
-                for (mStatusContainer in mListStatusContainer) {
-                    mStatusContainer.updateList(itens)
-                }
-            }
+        } catch (e: Throwable) {
+            activity.resources.getDrawable(android.R.drawable.ic_menu_gallery, null)
         }
     }
 
-    private fun forceStatusLoad() {
-        val onStart = runCatching { Unobfuscator.loadUpdatesFragmentOnStartMethod(classLoader) }
-            .onFailure { logDebug(it) }.getOrNull() ?: return
-        val asyncInit =
-            runCatching { Unobfuscator.loadUpdatesFragmentAsyncInitMethod(classLoader) }
-                .onFailure { logDebug(it) }.getOrNull() ?: return
-
-        asyncInit.hook {
-            before { initializedFragments.add(instance) }
-        }
-
-        val handler = Handler(Looper.getMainLooper())
-        keepAllTabsAlive(handler)
-        onStart.hook {
-            after {
-                val fragment = instance
-                logDebug("UpdatesFragment.onStart", fragment)
-                handler.postDelayed({
-                    if (fragment !in initializedFragments) {
-                        runCatching {
-                            initializedFragments.add(fragment)
-                            asyncInit.invoke(fragment)
-                        }.onFailure { logDebug(it) }
-                    }
-                    handler.postDelayed({ restorePageLimit() }, PAGER_RESTORE_DELAY_MS)
-                }, FORCE_LOAD_DELAY_MS)
-            }
-        }
-    }
-
-    private fun keepAllTabsAlive(handler: Handler) {
-        WppCore.homeActivityClass.resolve().firstMethod {
-            name = "onCreate"
-            superclass()
-            parameters(Bundle::class.java)
-        }.hook {
-            after {
-                val activity = instance<Activity>()
-                var attempts = 0
-                handler.post(object : Runnable {
-                    override fun run() {
-                        val pager = findTabsPager(activity.window.decorView)
-                        val ready = pager != null &&
-                            ReflectionUtils.callMethod(pager, "getAdapter") != null
-                        if (pager == null || !ready) {
-                            if (++attempts < PAGER_MAX_ATTEMPTS && !activity.isFinishing) {
-                                handler.postDelayed(this, PAGER_RETRY_MS)
-                            } else {
-                                logDebug("home pager not found", "$attempts pager=${pager?.javaClass?.name}")
-                            }
-                            return
-                        }
-                        val limit = ReflectionUtils.callMethod(pager, "getOffscreenPageLimit") as? Int ?: 1
-                        logDebug("home pager", "limit=$limit attempts=$attempts")
-                        if (limit < PAGER_OFFSCREEN_PAGES) {
-                            runCatching {
-                                ReflectionUtils.callMethod(pager, "setOffscreenPageLimit", PAGER_OFFSCREEN_PAGES)
-                                raisedPager = WeakReference(pager)
-                                originalPageLimit = limit
-                            }.onFailure { logDebug(it) }
-                        }
-                    }
-                })
-            }
-        }
-    }
-
-    private fun restorePageLimit() {
-        val pager = raisedPager?.get() ?: return
-        raisedPager = null
-        runCatching {
-            ReflectionUtils.callMethod(pager, "setOffscreenPageLimit", originalPageLimit)
-        }.onFailure { logDebug(it) }
-        logDebug("home pager", "restored limit=$originalPageLimit")
-    }
-
-    private fun isViewPager(view: View): Boolean {
-        var cls: Class<*>? = view.javaClass
-        while (cls != null) {
-            if (cls.name == "androidx.viewpager.widget.ViewPager") return true
-            cls = cls.superclass
-        }
-        return false
-    }
-
-    private fun findTabsPager(view: View): ViewGroup? {
-        if (isViewPager(view)) return view as ViewGroup
-        if (view !is ViewGroup) return null
-        for (i in 0 until view.childCount) {
-            findTabsPager(view.getChildAt(i))?.let { return it }
-        }
-        return null
-    }
-
-    override fun getPluginName(): String {
-        return "IGStatus"
+    override fun dispose() {
+        // Cleanup if needed
     }
 }
