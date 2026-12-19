@@ -1,10 +1,16 @@
 package com.wmods.wppenhacer.xposed.features.customization
 
+import android.app.Activity
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import com.wmods.wppenhacer.views.IGStatusView
 import com.wmods.wppenhacer.xposed.core.Feature
-import com.wmods.wppenhacer.xposed.core.WppCore
 import com.wmods.wppenhacer.xposed.utils.Utils
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedHelpers
@@ -29,7 +35,7 @@ class IGStatus : Feature() {
                 "onResume",
                 object : XC_MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
-                        val activity = param.thisObject as android.app.Activity
+                        val activity = param.thisObject as Activity
                         addIGStatusToHome(activity)
                     }
                 }
@@ -39,12 +45,11 @@ class IGStatus : Feature() {
         }
     }
 
-    private fun addIGStatusToHome(activity: android.app.Activity) {
+    private fun addIGStatusToHome(activity: Activity) {
         try {
             val rootView = activity.findViewById<ViewGroup>(android.R.id.content)
             val chatListContainer = findChatListContainer(rootView) ?: return
             
-            // Check if IGStatusView already exists
             val existingStatus = chatListContainer.findViewWithTag<View>("igstatus_view")
             if (existingStatus != null) return
             
@@ -58,9 +63,8 @@ class IGStatus : Feature() {
             
             chatListContainer.addView(statusView, 0, layoutParams)
             
-            // Lock position after adding
             statusView.post {
-                if (statusView is com.wmods.wppenhacer.views.IGStatusView) {
+                if (statusView is IGStatusView) {
                     statusView.lockPosition()
                 }
             }
@@ -69,31 +73,23 @@ class IGStatus : Feature() {
         }
     }
 
-    private fun createIGStatusView(activity: android.app.Activity): View {
-        val statusView = com.wmods.wppenhacer.views.IGStatusView(activity)
+    private fun createIGStatusView(activity: Activity): View {
+        val statusView = IGStatusView(activity)
         statusView.layoutParams = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             Utils.dpToPx(90f).toInt()
         )
         
-        // Load and add status items
         loadStatusItems(activity, statusView)
         
         return statusView
     }
 
-    private fun loadStatusItems(activity: android.app.Activity, statusView: com.wmods.wppenhacer.views.IGStatusView) {
+    private fun loadStatusItems(activity: Activity, statusView: IGStatusView) {
         try {
-            val adapterClass = XposedHelpers.findClass(
-                "com.whatsapp.status.contactpicker.IGStatusAdapter",
-                classLoader
-            )
-            
-            // Create "My Status" item first with extra left margin
             val myStatusView = createMyStatusView(activity)
             statusView.addStatusView(myStatusView)
             
-            // Load other status items
             val statusItems = getStatusItems(activity)
             statusItems?.forEach { item ->
                 val itemView = createStatusItemView(activity, item)
@@ -104,38 +100,36 @@ class IGStatus : Feature() {
         }
     }
 
-    private fun createMyStatusView(activity: android.app.Activity): View {
-        val myStatusContainer = android.widget.LinearLayout(activity).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
+    private fun createMyStatusView(activity: Activity): View {
+        val myStatusContainer = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
             gravity = android.view.Gravity.CENTER
-            val params = android.widget.LinearLayout.LayoutParams(
+            val params = LinearLayout.LayoutParams(
                 Utils.dpToPx(72f).toInt(),
                 Utils.dpToPx(90f).toInt()
             )
-            // Extra left margin for "My Status"
             params.setMargins(Utils.dpToPx(16f).toInt(), 0, Utils.dpToPx(8f).toInt(), 0)
             layoutParams = params
         }
         
-        val statusCircle = android.widget.ImageView(activity).apply {
-            val circleParams = android.widget.LinearLayout.LayoutParams(
+        val statusCircle = ImageView(activity).apply {
+            val circleParams = LinearLayout.LayoutParams(
                 Utils.dpToPx(56f).toInt(),
                 Utils.dpToPx(56f).toInt()
             )
             circleParams.gravity = android.view.Gravity.CENTER
             layoutParams = circleParams
             
-            // Set user's profile picture or default
             setImageDrawable(getUserStatusDrawable(activity))
         }
         
-        val myStatusLabel = android.widget.TextView(activity).apply {
+        val myStatusLabel = TextView(activity).apply {
             text = "My status"
             gravity = android.view.Gravity.CENTER
             textSize = 12f
-            val textParams = android.widget.LinearLayout.LayoutParams(
-                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
-                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+            val textParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
             )
             textParams.topMargin = Utils.dpToPx(4f).toInt()
             layoutParams = textParams
@@ -147,11 +141,11 @@ class IGStatus : Feature() {
         return myStatusContainer
     }
 
-    private fun createStatusItemView(activity: android.app.Activity, statusItem: Any): View {
-        val statusContainer = android.widget.LinearLayout(activity).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
+    private fun createStatusItemView(activity: Activity, statusItem: Any): View {
+        val statusContainer = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
             gravity = android.view.Gravity.CENTER
-            val params = android.widget.LinearLayout.LayoutParams(
+            val params = LinearLayout.LayoutParams(
                 Utils.dpToPx(72f).toInt(),
                 Utils.dpToPx(90f).toInt()
             )
@@ -159,27 +153,26 @@ class IGStatus : Feature() {
             layoutParams = params
         }
         
-        val statusCircle = android.widget.ImageView(activity).apply {
-            val circleParams = android.widget.LinearLayout.LayoutParams(
+        val statusCircle = ImageView(activity).apply {
+            val circleParams = LinearLayout.LayoutParams(
                 Utils.dpToPx(56f).toInt(),
                 Utils.dpToPx(56f).toInt()
             )
             circleParams.gravity = android.view.Gravity.CENTER
             layoutParams = circleParams
             
-            // Set status picture
             val contactJid = XposedHelpers.getObjectField(statusItem, "contactJid")
             setImageDrawable(getContactStatusDrawable(activity, contactJid))
         }
         
-        val statusLabel = android.widget.TextView(activity).apply {
+        val statusLabel = TextView(activity).apply {
             val contactName = XposedHelpers.getObjectField(statusItem, "contactName") as? String ?: ""
             text = contactName
             gravity = android.view.Gravity.CENTER
             textSize = 12f
-            val textParams = android.widget.LinearLayout.LayoutParams(
-                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
-                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+            val textParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
             )
             textParams.topMargin = Utils.dpToPx(4f).toInt()
             layoutParams = textParams
@@ -210,7 +203,7 @@ class IGStatus : Feature() {
         }
     }
 
-    private fun getStatusItems(activity: android.app.Activity): List<Any>? {
+    private fun getStatusItems(activity: Activity): List<Any>? {
         return try {
             val statusProviderClass = XposedHelpers.findClass(
                 "com.whatsapp.status.StatusProvider",
@@ -229,7 +222,7 @@ class IGStatus : Feature() {
         }
     }
 
-    private fun getUserStatusDrawable(activity: android.app.Activity): android.graphics.drawable.Drawable {
+    private fun getUserStatusDrawable(activity: Activity): Drawable {
         return try {
             val meClass = XposedHelpers.findClass("com.whatsapp.Me", classLoader)
             val jid = XposedHelpers.callStaticMethod(meClass, "getMeJid")
@@ -239,7 +232,7 @@ class IGStatus : Feature() {
         }
     }
 
-    private fun getContactStatusDrawable(activity: android.app.Activity, contactJid: Any?): android.graphics.drawable.Drawable {
+    private fun getContactStatusDrawable(activity: Activity, contactJid: Any?): Drawable {
         return try {
             val contactManagerClass = XposedHelpers.findClass(
                 "com.whatsapp.ContactManager",
@@ -253,7 +246,7 @@ class IGStatus : Feature() {
                 val manager = XposedHelpers.callStaticMethod(contactManagerClass, "getInstance")
                 val bitmap = XposedHelpers.callMethod(manager, "getPhotoBitmap", contactJid)
                 if (bitmap != null) {
-                    android.graphics.drawable.BitmapDrawable(activity.resources, bitmap)
+                    BitmapDrawable(activity.resources, bitmap)
                 } else {
                     activity.resources.getDrawable(android.R.drawable.ic_menu_gallery, null)
                 }
@@ -266,6 +259,5 @@ class IGStatus : Feature() {
     }
 
     override fun dispose() {
-        // Cleanup if needed
     }
 }
