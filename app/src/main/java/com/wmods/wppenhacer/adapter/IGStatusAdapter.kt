@@ -1,6 +1,8 @@
 package com.wmods.wppenhacer.adapter
 
 import android.content.Context
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
@@ -8,13 +10,14 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.wmods.wppenhacer.xposed.utils.Utils
+import de.robv.android.xposed.XposedHelpers
 
 class IGStatusAdapter(
     private val context: Context,
     private val statusItems: List<Any>
 ) : BaseAdapter() {
 
-    override fun getCount(): Int = statusItems.size + 1 // +1 for "My Status"
+    override fun getCount(): Int = statusItems.size + 1
 
     override fun getItem(position: Int): Any? {
         return if (position == 0) null else statusItems[position - 1]
@@ -76,7 +79,6 @@ class IGStatusAdapter(
     private fun bindMyStatusView(view: View) {
         val container = view as LinearLayout
         
-        // Add extra left margin for "My Status"
         val params = container.layoutParams as LinearLayout.LayoutParams
         params.setMargins(Utils.dpToPx(16f).toInt(), 0, Utils.dpToPx(8f).toInt(), 0)
         container.layoutParams = params
@@ -85,14 +87,12 @@ class IGStatusAdapter(
         val statusLabel = view.findViewWithTag<TextView>("status_label")
         
         statusLabel.text = "My status"
-        // Set user's profile picture
         statusCircle.setImageDrawable(getUserStatusDrawable())
     }
 
     private fun bindStatusView(view: View, statusItem: Any) {
         val container = view as LinearLayout
         
-        // Normal margin for other status items
         val params = container.layoutParams as LinearLayout.LayoutParams
         params.setMargins(Utils.dpToPx(8f).toInt(), 0, Utils.dpToPx(8f).toInt(), 0)
         container.layoutParams = params
@@ -101,8 +101,8 @@ class IGStatusAdapter(
         val statusLabel = view.findViewWithTag<TextView>("status_label")
         
         try {
-            val contactName = de.robv.android.xposed.XposedHelpers.getObjectField(statusItem, "contactName") as? String ?: ""
-            val contactJid = de.robv.android.xposed.XposedHelpers.getObjectField(statusItem, "contactJid")
+            val contactName = XposedHelpers.getObjectField(statusItem, "contactName") as? String ?: ""
+            val contactJid = XposedHelpers.getObjectField(statusItem, "contactJid")
             
             statusLabel.text = contactName
             statusCircle.setImageDrawable(getContactStatusDrawable(contactJid))
@@ -111,26 +111,26 @@ class IGStatusAdapter(
         }
     }
 
-    private fun getUserStatusDrawable(): android.graphics.drawable.Drawable {
+    private fun getUserStatusDrawable(): Drawable {
         return try {
-            val meClass = de.robv.android.xposed.XposedHelpers.findClass("com.whatsapp.Me", context.classLoader)
-            val jid = de.robv.android.xposed.XposedHelpers.callStaticMethod(meClass, "getMeJid")
+            val meClass = XposedHelpers.findClass("com.whatsapp.Me", context.classLoader)
+            val jid = XposedHelpers.callStaticMethod(meClass, "getMeJid")
             getContactStatusDrawable(jid)
         } catch (e: Throwable) {
             context.resources.getDrawable(android.R.drawable.ic_menu_gallery, null)
         }
     }
 
-    private fun getContactStatusDrawable(contactJid: Any?): android.graphics.drawable.Drawable {
+    private fun getContactStatusDrawable(contactJid: Any?): Drawable {
         return try {
-            val contactManagerClass = de.robv.android.xposed.XposedHelpers.findClass(
+            val contactManagerClass = XposedHelpers.findClass(
                 "com.whatsapp.ContactManager",
                 context.classLoader
             )
-            val manager = de.robv.android.xposed.XposedHelpers.callStaticMethod(contactManagerClass, "getInstance")
-            val bitmap = de.robv.android.xposed.XposedHelpers.callMethod(manager, "getPhotoBitmap", contactJid)
+            val manager = XposedHelpers.callStaticMethod(contactManagerClass, "getInstance")
+            val bitmap = XposedHelpers.callMethod(manager, "getPhotoBitmap", contactJid)
             if (bitmap != null) {
-                android.graphics.drawable.BitmapDrawable(context.resources, bitmap)
+                BitmapDrawable(context.resources, bitmap)
             } else {
                 context.resources.getDrawable(android.R.drawable.ic_menu_gallery, null)
             }
