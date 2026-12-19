@@ -1,55 +1,71 @@
 package com.wmods.wppenhacer.views
 
 import android.content.Context
-import android.widget.FrameLayout
-import androidx.recyclerview.widget.DefaultItemAnimator
-import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
-import com.wmods.wppenhacer.adapter.IGStatusAdapter
-import com.wmods.wppenhacer.xposed.core.FeatureLoader
+import android.util.AttributeSet
+import android.view.MotionEvent
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
 
-class IGStatusView(context: Context) : FrameLayout(context) {
-    @JvmField
-    val mStatusListView: RecyclerView = RecyclerView(FeatureLoader.moduleContext).apply {
-        layoutManager = LinearLayoutManager(
-            FeatureLoader.moduleContext, LinearLayoutManager.HORIZONTAL, false
-        )
-        setHasFixedSize(true)
-        itemAnimator = DefaultItemAnimator().apply {
-            supportsChangeAnimations = false
-            addDuration = 200
-            removeDuration = 200
-            moveDuration = 250
-        }
-        layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
-    }
+class IGStatusView @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null,
+    defStyleAttr: Int = 0
+) : HorizontalScrollView(context, attrs, defStyleAttr) {
 
-    @JvmField
-    var mStatusAdapter: IGStatusAdapter? = null
-
-    var fragmentId = 0
-
-    var adapter: IGStatusAdapter?
-        get() = mStatusAdapter
-        set(value) {
-            mStatusAdapter = value
-            mStatusListView.adapter = value
-        }
+    private val statusContainer: LinearLayout
+    private var isLocked = false
 
     init {
-        addView(mStatusListView)
+        isHorizontalScrollBarEnabled = false
+        overScrollMode = OVER_SCROLL_NEVER
+        
+        statusContainer = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LayoutParams(
+                LayoutParams.WRAP_CONTENT,
+                LayoutParams.WRAP_CONTENT
+            )
+            // Add left margin to shift "My Status" to the right
+            setPadding(48, 0, 16, 0) // 48px left padding (adjust as needed: 32-64px)
+        }
+        
+        addView(statusContainer)
     }
 
-    override fun setTranslationY(translationY: Float) {
-        if (height > 0) {
-            val visibility = if (translationY > height.toFloat()) GONE else VISIBLE
-            if (visibility == VISIBLE) super.setTranslationY(translationY)
-            this.visibility = visibility
+    fun addStatusView(view: android.view.View) {
+        statusContainer.addView(view)
+    }
+
+    fun lockPosition() {
+        isLocked = true
+        scrollTo(0, 0)
+    }
+
+    fun unlockPosition() {
+        isLocked = false
+    }
+
+    override fun onInterceptTouchEvent(ev: MotionEvent?): Boolean {
+        return if (isLocked) {
+            false // Block scrolling when locked
+        } else {
+            super.onInterceptTouchEvent(ev)
         }
     }
 
-    fun updateList(newItems: List<Any?>) {
-        post { mStatusAdapter?.submitList(newItems) }
+    override fun onTouchEvent(ev: MotionEvent?): Boolean {
+        return if (isLocked) {
+            false // Block touch when locked
+        } else {
+            super.onTouchEvent(ev)
+        }
     }
 
+    override fun scrollTo(x: Int, y: Int) {
+        if (isLocked) {
+            super.scrollTo(0, y) // Force scroll to start when locked
+        } else {
+            super.scrollTo(x, y)
+        }
+    }
 }
